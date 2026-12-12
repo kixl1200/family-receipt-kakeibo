@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>家族のレシート家計簿</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <style>
+    :root { --primary: #2563eb; --bg: #f8fafc; --card: #ffffff; --text: #1e293b; }
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 16px; padding-bottom: 80px; }
+    h1 { font-size: 1.25rem; margin: 0 0 16px; text-align: center; }
+    .card { background: var(--card); border-radius: 12px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 16px; }
+    .btn { display: block; width: 100%; padding: 14px; border: none; border-radius: 10px; font-size: 1rem; font-weight: bold; cursor: pointer; text-align: center; box-sizing: border-box; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-success { background: #16a34a; color: #fff; margin-top: 12px; }
+    .btn-outline { background: #e2e8f0; color: #334155; padding: 8px 12px; font-size: 0.85rem; width: auto; display: inline-block; }
+    input[type="file"] { display: none; }
+    .form-group { margin-bottom: 10px; }
+    label { display: block; font-size: 0.8rem; color: #64748b; margin-bottom: 4px; }
+    input, select { width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 1rem; box-sizing: border-box; }
+    .item-row { border-top: 1px solid #e2e8f0; padding-top: 12px; margin-top: 12px; position: relative; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .loading { text-align: center; padding: 20px; color: var(--primary); font-weight: bold; display: none; }
+    .history-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #f1f5f9; font-size: 0.9rem; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 0.75rem; font-weight: bold; background: #e0e7ff; color: #1d4ed8; }
+  </style>
+</head>
+<body>
+
+  <h1>🧾 家族のレシート家計簿</h1>
+
+  <!-- 1. 撮影ボタン -->
+  <div class="card">
+    <label for="cameraInput" class="btn btn-primary">📷 レシートを撮影 / 選択</label>
+    <input type="file" id="cameraInput" accept="image/*" capture="environment">
+    <div id="loading" class="loading">AIがレシートを解析中...</div>
+  </div>
+
+  <!-- 2. 解析結果の確認・修正フォーム -->
+  <div id="resultCard" class="card" style="display:none;">
+    <div class="grid-2">
+      <div class="form-group">
+        <label>日付</label>
+        <input type="date" id="receiptDate">
+      </div>
+      <div class="form-group">
+        <label>店舗業態</label>
+        <select id="storeCategory">
+          <option>スーパー</option>
+          <option>コンビニ</option>
+          <option>ドラッグストア</option>
+          <option>飲食店・カフェ</option>
+          <option>百貨店・モール</option>
+          <option>ネット通販</option>
+          <option>その他</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-group">
+      <label>店舗名</label>
+      <input type="text" id="storeName" placeholder="例: ライフ 新宿店">
+    </div>
+
+    <div id="itemsContainer"></div>
+    <button type="button" class="btn btn-outline" style="margin-top:10px;" onclick="addItemRow()">＋ 行を追加</button>
+    <button type="button" class="btn btn-success" id="saveBtn" onclick="saveToSheet()">スプレッドシートに登録</button>
+  </div>
+
+  <!-- 3. 最近の履歴（スプレッドシート連携） -->
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <strong>最近の登録履歴</strong>
+      <button class="btn btn-outline" onclick="loadHistory()">🔄 更新</button>
+    </div>
+    <div id="historyList">読み込み中...</div>
+  </div>
+
+<script>
+  const GAS_API_URL = 'ここにGASのウェブアプリURLを貼り付け';
+  const CATEGORIES = ['食費', '酒', '日用品', '外食', 'その他'];
+
+  // 画像選択時の処理（リサイズしてGASへ送信）
+  document.getElementById('cameraInput').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    document.getElementById('loading').style.display = 'block';
+    document.getElementById('resultCard').style.display = 'none';
+
+    try {
+      const base64 = await resizeImage(file, 1024);
+      const res = await fetch(GAS_API_URL, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'analyze', imageBase64: base64, mimeType: 'image/jpeg' })
+      });
+      const data = await res.json();
+      renderResult(data);
+    } catch (err) {
+      alert('解析に失敗しました: ' + err.message);
+    } finally {
+      document.getElementById('loading').style.display = 'none';
+      e.target.value = '';
+    }
+  });
+
+  // スマホの巨大写真を軽量化（通信高速化・API節約）
+  function resizeImage(file, maxWidth) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const scale = Math.min(1, maxWidth / img.width);
+          canvas.width = img.width * scale;
+          canvas.height = img.height * scale;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.8).split(',')[1]);
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function renderResult(data) {
+    document.getElementById('receiptDate').value = data.date || new Date().toISOString().split('T')[0];
+    document.getElementById('storeName').value = data.store || '';
+    document.getElementById('storeCategory').value = data.storeCategory || 'スーパー';
+
+    const container = document.getElementById('itemsContainer');
+    container.innerHTML = '';
+    (data.items || []).forEach(item => addItemRow(item));
+    document.getElementById('resultCard').style.display = 'block';
+  }
+
+  function addItemRow(item = { category: '食費', item: '', amount: '' }) {
+    const container = document.getElementById('itemsContainer');
+    const div = document.createElement('div');
+    div.className = 'item-row';
+    const options = CATEGORIES.map(c => `<option value="${c}" ${c === item.category ? 'selected' : ''}>${c}</option>`).join('');
+    
+    div.innerHTML = `
+      <div class="grid-2">
+        <div class="form-group">
+          <label>費目</label>
+          <select class="item-cat">${options}</select>
+        </div>
+        <div class="form-group">
+          <label>金額 (円)</label>
+          <input type="number" class="item-amount" value="${item.amount}">
+        </div>
+      </div>
+      <div class="form-group" style="display:flex; gap:8px;">
+        <input type="text" class="item-name" value="${item.item}" placeholder="品目・メモ">
+        <button type="button" class="btn btn-outline" style="color:#dc2626;" onclick="this.closest('.item-row').remove()">削除</button>
+      </div>
+    `;
+    container.appendChild(div);
+  }
+
+  async function saveToSheet() {
+    const btn = document.getElementById('saveBtn');
+    btn.disabled = true;
+    btn.textContent = '登録中...';
+
+    const date = document.getElementById('receiptDate').value;
+    const store = document.getElementById('storeName').value;
+    const storeCategory = document.getElementById('storeCategory').value;
+
+    const rows = Array.from(document.querySelectorAll('.item-row')).map(row => ({
+      date,
+      store,
+      storeCategory,
+      category: row.querySelector('.item-cat').value,
+      item: row.querySelector('.item-name').value,
+      amount: row.querySelector('.item-amount').value
+    })).filter(r => r.amount);
+
+    try {
+      await fetch(GAS_API_URL, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'save', items: rows })
+      });
+      alert('登録しました！');
+      document.getElementById('resultCard').style.display = 'none';
+      loadHistory();
+    } catch (err) {
+      alert('登録エラー: ' + err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'スプレッドシートに登録';
+    }
+  }
+
+  async function loadHistory() {
+    const list = document.getElementById('historyList');
+    try {
+      const res = await fetch(GAS_API_URL);
+      const data = await res.json();
+      if (!data.length) {
+        list.innerHTML = '<div style="color:#94a3b8; font-size:0.85rem;">まだデータがありません</div>';
+        return;
+      }
+      list.innerHTML = data.map(d => `
+        <div class="history-item">
+          <div>
+            <span class="badge">${d.category}</span> <strong>${d.store}</strong><br>
+            <span style="font-size:0.8rem; color:#64748b;">${d.date} / ${d.item} (${d.storeCategory})</span>
+          </div>
+          <div style="font-weight:bold;">¥${Number(d.amount).toLocaleString()}</div>
+        </div>
+      `).join('');
+    } catch (e) {
+      list.innerHTML = '<div style="color:#dc2626; font-size:0.85rem;">履歴の取得に失敗しました</div>';
+    }
+  }
+
+  loadHistory();
+</script>
+</body>
+</html>
