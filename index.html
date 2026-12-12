@@ -128,7 +128,12 @@
     });
   }
 
-  function renderResult(data) {
+function renderResult(data) {
+    if (data && data.error) {
+      alert('GASエラー: ' + data.error);
+      return;
+    }
+
     document.getElementById('receiptDate').value = data.date || new Date().toISOString().split('T')[0];
     document.getElementById('storeName').value = data.store || '';
     document.getElementById('storeCategory').value = data.storeCategory || 'スーパー';
