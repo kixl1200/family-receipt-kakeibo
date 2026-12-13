@@ -70,6 +70,18 @@
     <button type="button" class="btn btn-success" id="saveBtn" onclick="saveToSheet()">スプレッドシートに登録</button>
   </div>
 
+  <!-- 2.5 月次集計 -->
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px;">
+      <strong>月次集計</strong>
+      <div style="display:flex; align-items:center; gap:6px;">
+        <input type="month" id="summaryMonth" style="width:auto; padding:6px 8px; font-size:0.9rem;" onchange="loadMonthlySummary()">
+        <button type="button" class="btn btn-outline" onclick="loadMonthlySummary()">🔄</button>
+      </div>
+    </div>
+    <div id="monthlySummaryContent">読み込み中...</div>
+  </div>
+
   <!-- 3. 最近の履歴（スプレッドシート連携） -->
   <div class="card">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -169,6 +181,66 @@ function renderResult(data) {
     container.appendChild(div);
   }
 
+  function getDefaultMonthJst() {
+      const now = new Date();
+      const jst = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Tokyo' }));
+      const y = jst.getFullYear();
+      const m = String(jst.getMonth() + 1).padStart(2, '0');
+      return `${y}-${m}`;
+    }
+
+    async function loadMonthlySummary() {
+      const monthInput = document.getElementById('summaryMonth');
+      if (!monthInput.value) {
+        monthInput.value = getDefaultMonthJst();
+      }
+      const month = monthInput.value;
+      const container = document.getElementById('monthlySummaryContent');
+
+      try {
+        const url = `${GAS_API_URL}?mode=summary&month=${encodeURIComponent(month)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+
+        if (data && data.error) {
+          container.innerHTML = `<div style="color:#dc2626; font-size:0.85rem;">${data.error}</div>`;
+          return;
+        }
+
+        const catRows = (data.categories || []).map(c => `
+          <div class="history-item">
+            <div>
+              <span class="badge">${c.category}</span>
+              <span style="font-size:0.8rem; color:#64748b; margin-left:6px;">${c.count}件 / ${c.ratio}%</span>
+            </div>
+            <div style="font-weight:bold;">¥${Number(c.amount || 0).toLocaleString()}</div>
+          </div>
+        `).join('');
+
+        const storeRows = (data.topStores && data.topStores.length)
+          ? data.topStores.map((s, idx) => `
+              <div class="history-item">
+                <div><strong>${idx + 1}. ${s.store}</strong> <span style="font-size:0.8rem; color:#64748b;">(${s.count}件)</span></div>
+                <div style="font-weight:bold;">¥${Number(s.amount || 0).toLocaleString()}</div>
+              </div>
+            `).join('')
+          : '<div style="color:#94a3b8; font-size:0.85rem;">該当月のデータがありません</div>';
+
+        container.innerHTML = `
+          <div style="background:#f1f5f9; border-radius:10px; padding:12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:baseline;">
+            <span style="font-size:0.9rem; color:#475569;">${data.month} 合計 (${data.totalCount}件)</span>
+            <span style="font-size:1.35rem; font-weight:bold; color:var(--primary);">¥${Number(data.totalAmount || 0).toLocaleString()}</span>
+          </div>
+          <div style="font-size:0.85rem; font-weight:bold; color:#475569; margin-bottom:4px;">費目別内訳</div>
+          <div style="margin-bottom:14px;">${catRows}</div>
+          <div style="font-size:0.85rem; font-weight:bold; color:#475569; margin-bottom:4px;">店舗別トップ5</div>
+          <div>${storeRows}</div>
+        `;
+      } catch (e) {
+        container.innerHTML = '<div style="color:#dc2626; font-size:0.85rem;">月次集計の取得に失敗しました</div>';
+      }
+    }
+
   async function saveToSheet() {
     const btn = document.getElementById('saveBtn');
     btn.disabled = true;
@@ -195,6 +267,8 @@ function renderResult(data) {
       alert('登録しました！');
       document.getElementById('resultCard').style.display = 'none';
       loadHistory();
+      document.getElementById('summaryMonth').value = getDefaultMonthJst();
+      loadMonthlySummary();
     } catch (err) {
       alert('登録エラー: ' + err.message);
     } finally {
